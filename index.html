@@ -274,6 +274,10 @@ nav.tabs button span{white-space:nowrap;letter-spacing:-.02em}
 .votd{padding:22px;background:linear-gradient(135deg,color-mix(in srgb,#E9D5F5 50%,var(--surface)),var(--surface))}
 .votd blockquote{margin:10px 0 0;font-family:"Bodoni Moda",Didot,serif;font-style:italic;font-size:22px;line-height:1.35}
 .faithchips{margin:16px 0 4px}
+.startcard{padding:18px;border:2px solid #F4A7C3;background:linear-gradient(160deg,#FFF0F5,var(--surface))}
+.startrow{display:flex;align-items:center;gap:12px;width:100%;text-align:left;background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:12px;margin:0 0 8px;cursor:pointer;font:inherit;color:inherit}
+.startrow>span:nth-child(2){flex:1}.startrow.done{opacity:.65}.startrow.done b{text-decoration:line-through}
+.startnum{flex:none;width:38px;height:38px;border-radius:50%;display:grid;place-items:center;background:#FCE4EE;font-size:18px}.startrow.done .startnum{background:#3D7A55;color:#fff;font-weight:700}
 .freshcard{padding:20px;background:linear-gradient(150deg,#FFE3EC 0%,#FFF1E0 55%,var(--surface) 100%);border:1px solid #F7C6D6}
 .freshtop{display:flex;gap:12px;align-items:center}.freshsun{font-size:34px;line-height:1}.freshcard h3{margin:2px 0 0;font-size:20px}
 .freshcard blockquote,.freshrow blockquote{margin:12px 0 4px;padding-left:12px;border-left:3px solid #E0607E;font-family:"Bodoni Moda",Didot,serif;font-style:italic;font-size:17px;line-height:1.45}
@@ -740,6 +744,17 @@ async function firebaseStore(){
   async googleIn(){const pv=new Au.GoogleAuthProvider();pv.setCustomParameters({prompt:"select_account"});
    try{await Au.signInWithPopup(auth,pv)}catch(e){if(e&&(e.code==="auth/popup-blocked"||e.code==="auth/operation-not-supported-in-this-environment")){await Au.signInWithRedirect(auth,pv);return}throw e}},
   hasPw:()=>!!(auth.currentUser&&auth.currentUser.providerData.some(x=>x.providerId==="password")),
+  async googleJoinStart(){joining=true;const pv=new Au.GoogleAuthProvider();pv.setCustomParameters({prompt:"select_account"});let cr;
+   try{cr=await Au.signInWithPopup(auth,pv)}catch(e){joining=false;throw e}
+   const s=await F.getDoc(R("members/"+cr.user.uid));if(s.exists()){joining=false;location.reload();return {existing:true}}
+   return {email:cr.user.email||"",name:cr.user.displayName||""}},
+  async googleJoinCancel(){if(joining&&auth.currentUser){joining=false;try{await Au.signOut(auth)}catch(e){}}},
+  async signUpGoogle(a){const u=auth.currentUser,e=(u.email||"").toLowerCase();joining=true;try{
+   const base={email:e,name:a.name,phone:a.phone||"",application:a,createdAt:F.serverTimestamp()};let ok=false;
+   if(PUB.autoApprove){try{await F.setDoc(R("members/"+u.uid),Object.assign({status:"approved"},base));ok=true;await F.setDoc(R("directory/main"),{[u.uid]:entryFrom(a)},{merge:true}).catch(()=>{})}catch(err){ok=false}}
+   if(!ok)await F.setDoc(R("members/"+u.uid),Object.assign({status:"pending"},base))}finally{joining=false}
+   const s=await F.getDoc(R("members/"+u.uid));ME=s.exists()?s.data():null;
+   if(ADMIN){await st.selfApprove()}else if(ME&&ME.status==="approved"){location.reload()}else{MODE="pending";render()}},
   async signUp(e,p,a){joining=true;try{const cr=await Au.createUserWithEmailAndPassword(auth,e,p);try{await Au.sendEmailVerification(cr.user)}catch(err){console.warn(err)}
    const base={email:e,name:a.name,phone:a.phone||"",application:a,createdAt:F.serverTimestamp()};let ok=false;
    if(PUB.autoApprove){try{await F.setDoc(R("members/"+cr.user.uid),Object.assign({status:"approved"},base));ok=true;await F.setDoc(R("directory/main"),{[cr.user.uid]:entryFrom(a)},{merge:true}).catch(()=>{})}catch(err){ok=false}}
@@ -824,6 +839,9 @@ function demoStore(){
   checkVerified(){const m=db.members[USER.uid];if(m){m.emailVerified=true;if(ME)ME.emailVerified=true}refresh();return Promise.resolve(true)},
   resetPw(e){return db.users[e.toLowerCase()]?Promise.resolve():fail("auth/user-not-found")},
   googleIn(){return fail("wnd/demo-google")},
+  googleJoinStart(){return fail("wnd/demo-google")},
+  googleJoinCancel(){return ok()},
+  signUpGoogle(){return fail("wnd/demo-google")},
   hasPw(){return true},
   changePw(cur,nw){const e=USER.email;if(db.users[e].pw!==cur)return fail("auth/invalid-credential");db.users[e].pw=nw;return ok()},
   saveContent(patch){Object.assign(db.content,clone(patch));return ok()},
@@ -901,7 +919,8 @@ const DEF_TUTS=[
 const tuts=()=>(C&&Array.isArray(C.tutorials))?C.tutorials:DEF_TUTS;
 const isIOS=()=>/iphone|ipad|ipod/i.test(navigator.userAgent);
 function tutCard(t){const u=safeUrl(t.url);return '<div class="card tut"><h3>'+esc(t.title)+'</h3>'+(t.steps?'<p class="steps">'+esc(t.steps)+'</p>':'')+'<div class="actions">'+(u?'<a class="btn primary sm" target="_blank" rel="noopener" href="'+esc(u)+'">▶ Watch the video</a>':'')+(admin()?'<button class="btn ghost sm" data-act="edit-tut" data-id="'+t.id+'">Edit</button>':'')+'</div></div>'}
-function vTutorials(){let h=backBtn()+sectHead("🎬 Tutorials",admin()?'<button class="btn primary sm" data-act="edit-tut">Add</button>':'')+'<p class="muted" style="margin:0 0 14px">Quick how-tos for getting the most out of the app.</p>';
+function vTutorials(){try{localStorage.setItem("wnd-tut-seen","1")}catch(e){}return vTutorials0()}
+function vTutorials0(){let h=backBtn()+sectHead("🎬 Tutorials",admin()?'<button class="btn primary sm" data-act="edit-tut">Add</button>':'')+'<p class="muted" style="margin:0 0 14px">Quick how-tos for getting the most out of the app.</p>';
  const l=tuts().slice().sort((a,b)=>{const p=t=>t.id==="t-iphone"?(isIOS()?0:1):t.id==="t-android"?(isIOS()?1:0):2;return p(a)-p(b)});
  return h+(l.length?'<div class="list">'+l.map(tutCard).join("")+'</div>':'<p class="muted">No tutorials yet.</p>')}
 function editTut(id){const t=id?byId(tuts(),id):{};sheet(id?"Edit tutorial":"New tutorial",fld("Title","tu-title",t.title,"text","How to share a win")+fld("Video link (optional)","tu-url",t.url,"url","Google Drive or YouTube link")+area("Steps or a short note (optional)","tu-steps",t.steps)+(!id?'<label class="check"><input type="checkbox" id="tu-tell" checked><span>📣 Let everyone know</span></label>':''),foot("del-tut",id,"save-tut","Save tutorial"))}
@@ -1077,29 +1096,28 @@ function postSpotMail(){if(!ADMIN||!C||!USER||MODE!=="app"||!PUB.sheetHook||!mai
 function vHome(){if(admin())loadAllRsvps();const up=upcoming(),b=C.book,s=sparkToday(),n=myName();let h='';
  h+='<section class="hero">'+(LOGO?'<img class="herologo" src="'+LOGO+'" alt="Woman Next Door">':'<h1>Woman<br>Next Door</h1>')+(n?'<p class="hi">'+greet()+', '+esc(n.split(" ")[0])+' 💕</p>':'')+'<p class="slogan">'+esc(C.settings.tagline)+'</p>'+(C.settings.description?'<p class="desc">'+esc(C.settings.description)+' <button class="link" data-act="sub" data-sub="about">About us</button></p>':'')+'<div class="row">'+
   (admin()?'<button class="btn primary" data-act="edit-ev">'+ICON.plus+'Add event</button><button class="btn ghost" data-act="sub" data-sub="requests">Requests'+badge(reqCount())+'</button><button class="btn ghost" data-act="paste-claude">Paste from Claude</button><button class="btn ghost" data-act="sub" data-sub="rsvps">RSVPs'+badge(newRsvpCount())+'</button>':'<button class="btn primary" data-act="tab" data-tab="calendar">See what\'s on</button><button class="btn ghost" data-act="share-win">Share a win</button>')+'</div></section>';
+ const nb=isNewbie();if(nb)h+=startCard();
  h+=holidayCard();
  if(now.getMonth()===0&&!freshDone()[freshToday()])h+=freshCard(freshToday(),false);
  h+=spotCard();
- h+=mileCard();
+ if(!nb)h+=mileCard();
  h+=bdayCard();
  h+=remindCard();
- h+=recapCard();
+ if(!nb)h+=recapCard();
  h+=briefCard();LIVEKEY=startedEvents().map(e=>e.id).join(",");
  const ne=nudgeEvent();if(ne&&ne.date!==tomorrowStr())h+='<div class="card nudgecard"><span class="kick">💌 Just checking in</span><p style="margin:6px 0 4px">Hey '+esc((n||"lovely").split(" ")[0])+'! We noticed you haven\'t RSVP\'d for <b>'+esc(ne.title)+'</b> on '+esc(whenOf(ne))+'. Will you be joining us?</p><div class="actions"><button class="btn primary sm" data-act="nudge-go" data-id="'+ne.id+'">I\'m going 💕</button><button class="btn ghost sm" data-act="nudge-no" data-id="'+ne.id+'">Not this time</button><button class="btn ghost sm" data-act="nudge-later" data-id="'+ne.id+'">Remind me later</button></div></div>';
  const un=unseenNews();if(un.length)h+='<div class="card newscard"><div class="sechead" style="margin:0 0 8px"><h2 style="font-size:20px">🔔 What\'s new</h2><button class="link" data-act="news-seen">Got it</button></div>'+un.slice(0,3).map(n=>'<button class="newsrow" '+newsAct(n)+'><span>'+NEWS_ICON[n.kind]+'</span><span>'+esc(newsText(n))+'</span></button>').join("")+'</div>';
  h+='<button class="card spark-card" data-act="splash" style="width:100%;text-align:left;cursor:pointer"><div class="k"><svg viewBox="0 0 24 24">'+SP+'</svg>'+sparkLabel(s)+'</div><p>'+esc(s.t)+'</p></button>';
- h+=convoCard();
- h+=meetCard();
- h+=challengeCard();
+ if(!nb){h+=convoCard();h+=meetCard();h+=challengeCard()}
  if(isWinDay())h+='<div class="card windaycard"><div><h3>It\'s '+winName()+' 🎉</h3><p class="small" style="margin:4px 0 0">What went right for you this week? Big or small, it counts.</p></div><button class="btn primary sm" data-act="share-win">Share my win</button></div>';
   h+='<div class="sechead"><h2>Next up</h2>'+(up.length>2?'<button class="link" data-act="tab" data-tab="calendar">Full calendar</button>':'')+'</div>'+(up.length?'<div class="nextlist">'+up.slice(0,2).map(featureCard).join("")+'</div>':emptyCard("Nothing on the calendar yet","Add the first gathering so members know what to look forward to.","New events are on their way. Check back soon.","edit-ev","Add event"));
- h+='<div class="sechead"><h2>This month we\'re reading</h2><button class="link" data-act="tab" data-tab="book">Book club</button></div><button class="card bookcard" data-act="tab" data-tab="book" style="width:100%;text-align:left;cursor:pointer">'+cover(b)+'<div><div class="muted small">'+esc(b.month||"")+'</div><h3 style="font-family:\'Bodoni Moda\',serif;font-size:21px;margin:2px 0 4px">'+esc(b.title||"No book picked yet")+'</h3><div class="muted">'+esc(b.author?"by "+b.author:"")+'</div>'+(C.nextBook.title?'<div class="small" style="margin-top:8px"><b>Next:</b> '+esc(C.nextBook.title)+'</div>':'')+'</div></button>';
+ if(!emptyBook()||admin())h+='<div class="sechead"><h2>This month we\'re reading</h2><button class="link" data-act="tab" data-tab="book">Book club</button></div><button class="card bookcard" data-act="tab" data-tab="book" style="width:100%;text-align:left;cursor:pointer">'+cover(b)+'<div><div class="muted small">'+esc(b.month||"")+'</div><h3 style="font-family:\'Bodoni Moda\',serif;font-size:21px;margin:2px 0 4px">'+esc(b.title||"No book picked yet")+'</h3><div class="muted">'+esc(b.author?"by "+b.author:"")+'</div>'+(C.nextBook.title?'<div class="small" style="margin-top:8px"><b>Next:</b> '+esc(C.nextBook.title)+'</div>':'')+'</div></button>';
  const vt=verseToday();h+='<button class="card faithcard" data-act="sub" data-sub="faith"><span class="dove">🕊️</span><span class="fbody"><span class="kick">The Faith Room · Verse of the Day</span><span class="fverse">'+esc(vt[1])+'</span><span class="small muted">'+esc(vt[0])+' (KJV)</span></span>'+CHEV+'</button>';
  h+='<div style="margin-top:14px">'+doorCard()+'</div>';
  const tr=upTrips();if(tr.length)h+='<div class="sechead"><h2>Group trips</h2><button class="link" data-act="sub" data-sub="trips">All trips</button></div>'+tripCard(tr[0],true);
  if(up.length>2)h+='<div class="sechead"><h2>Coming up</h2><button class="link" data-act="tab" data-tab="calendar">Full calendar</button></div><div class="list">'+up.slice(2,5).map(evRow).join("")+'</div>';
  const pl=placeGroups();let nc=0;pl.forEach(p=>nc+=p.cities.length);
- h+='<div class="sechead"><h2>Our community</h2></div><div class="stats"><div class="card stat"><b>'+members().length+'</b><span>members</span></div><div class="card stat"><b>'+pl.length+'</b><span>'+(pl.length===1?"country":"countries")+'</span></div><div class="card stat"><b>'+nc+'</b><span>'+(nc===1?"city":"cities")+'</span></div></div>';
+ if(!nb)h+='<div class="sechead"><h2>Our community</h2></div><div class="stats"><div class="card stat"><b>'+members().length+'</b><span>members</span></div><div class="card stat"><b>'+pl.length+'</b><span>'+(pl.length===1?"country":"countries")+'</span></div><div class="card stat"><b>'+nc+'</b><span>'+(nc===1?"city":"cities")+'</span></div></div>';
  h+=inviteCard();
  return h}
 
@@ -1176,20 +1194,28 @@ function vPlaces(){const g=placeGroups();let h='<div class="banner">Only city an
 const moreItem=(s,ic,t,d,act)=>'<button class="card moreitem" data-act="'+(act||"sub")+'" data-sub="'+s+'"><span class="ic">'+ICON[ic]+'</span><span class="body"><h3>'+t+'</h3><div class="muted small">'+d+'</div></span>'+CHEV+'</button>';
 function vMore(){const V={impact:vImpact,tutorials:vTutorials,rsvps:vRsvps,news:vNews,activity:vActivity,posts:vPosts,videos:vVideos,about:vAbout,faith:vFaith,hellos:vHellos,doorway:vDoorway,profile:vProfile,wins:vWins,trips:vTrips,resources:vResources,recs:vRecs,memories:vMemories,guide:vGuide,help:vHelp,requests:vRequests,settings:vSettings,admins:vAdmins,backup:vBackup,usage:vUsage};
  if(sub&&V[sub])return V[sub]();
- let h=sectHead("More")+'<div class="morelist">'+
-  moreItem("about","sparkle","About Woman Next Door","Who we are, what we offer and our mission")+
-  moreItem("faith","dove","The Faith Room 🕊️","Verse of the day, prayer, devotionals and more")+
-  moreItem("impact","heart","The Sandra Dear Impact 🤍","Our volunteering arm: Dear to Give. Dear to Help.")+
-  moreItem("profile","user","My profile","Your details, socials and password")+
-  moreItem("hellos","heart","Hellos & connections"+badge(incoming().length),"Say hi, and connect with members on WhatsApp")+
-  moreItem("doorway","door","The Doorway","Shop the community: guides, journals, merch and more")+
-  moreItem("wins","trophy","Wins & Highlights","Business spotlights and wins, every "+DOW_L[winDay()])+
-  moreItem("recs","heart","Recommendations","Places, ideas and favourites from members")+
-  moreItem("memories","camera","Memories","Photos from our past events")+
-  moreItem("guide","shield","Community guidelines","How we keep this space kind and safe")+
-  moreItem("help","chat","Feedback & concerns","Share ideas, or privately report a concern")+
-  moreItem("","heart","Invite a friend 💌","Share the app with a woman who'd love it here","invite")+'</div>';
- if(ADMIN)h+='<div class="sechead"><h2>Admin</h2></div><div class="morelist">'+
+ const grp=(t,items)=>'<div class="sechead"><h2>'+t+'</h2></div><div class="morelist">'+items+'</div>';
+ let h=sectHead("More")+'<div class="morelist">'+moreItem("about","sparkle","About Woman Next Door","Who we are, what we offer and our mission")+'</div>'+
+  grp("💕 Connect",
+   moreItem("faith","dove","The Faith Room 🕊️","Verse of the day, prayer, devotionals and more")+
+   moreItem("hellos","heart","Hellos & connections"+badge(incoming().length),"Say hi, and connect with members on WhatsApp")+
+   moreItem("wins","trophy","Wins & Highlights","Business spotlights and wins, every "+DOW_L[winDay()])+
+   mi(emptyMem(),"memories","camera","Memories","Photos from our past events"))+
+  grp("🌱 Grow & Explore",
+   moreItem("resources","book","Resources","Free guides and tools for every woman")+
+   mi(emptyBook(),"book","book","Book club","This month's read and the weekly reading plan")+
+   mi(emptyTrips(),"trips","trips","Trips","Our group trips and getaways")+
+   mi(emptyRecs(),"recs","heart","Recommendations","Places, ideas and favourites from members")+
+   moreItem("doorway","door","The Doorway","Shop the community: guides, journals, merch and more"))+
+  grp("🤍 Giving back",
+   moreItem("impact","heart","The Sandra Dear Impact","Our volunteering arm: Dear to Give. Dear to Help."))+
+  grp("👤 My account",
+   moreItem("profile","user","My profile","Your details, socials and password")+
+   moreItem("","heart","Invite a friend 💌","Share the app with a woman who'd love it here","invite")+
+   moreItem("help","chat","Feedback & concerns","Share ideas, or privately report a concern")+
+   moreItem("guide","shield","Community guidelines","How we keep this space kind and safe")+
+   moreItem("tutorials","sparkle","Tutorials 🎬","Quick how-to videos for using the app"));
+ if(admin())h+='<div class="sechead"><h2>Admin</h2></div><div class="morelist">'+
   moreItem("requests","inbox","Requests"+badge(reqCount()),"New members, wins, resources, feedback and reports")+
   moreItem("posts","megaphone","WhatsApp posts","Your weekly plan, the briefing and nudges to copy")+
   moreItem("videos","camera","Video ideas","30-second community videos, 2 a week")+
@@ -1419,6 +1445,20 @@ function fFresh(){const dn=freshDone(),td=freshToday();let h='<div class="card f
   if(n===td)return;
   h+='<details class="card freshrow'+(dn[n]?' done':'')+'"><summary><span class="freshnum">'+(dn[n]?'✓':n)+'</span><span><b>'+esc(x.t)+'</b><br><span class="small muted">'+esc(x.r)+'</span></span></summary><blockquote>“'+esc(x.v)+'”</blockquote><p>'+esc(x.b)+'</p><p class="freshtodo"><b>👉 Today:</b> '+esc(x.d)+'</p><p class="freshpray"><b>🙏🏽 Pray:</b> '+esc(x.p)+'</p><button class="btn '+(dn[n]?'ghost':'primary')+' sm" data-act="fresh-done" data-id="'+n+'">'+(dn[n]?'✅ Done · tap to undo':'Mark done')+'</button></details>'});
  return h+'<p class="small muted" style="text-align:center;margin:14px 0">Scripture from the King James Version (KJV).</p>'}
+
+/* ---------- hide empty sections + new member start ---------- */
+function mi(empty,a,b,c,d,e){if(!empty)return moreItem(a,b,c,d,e);if(!admin())return "";return moreItem(a,b,c,d+" · 🙈 Hidden from members until you add something",e)}
+const emptyMem=()=>!C.events.some(e=>e.date<todayStr&&!e.cancelled),emptyTrips=()=>!upTrips().length,emptyRecs=()=>!(C.recs||[]).length,emptyBook=()=>!(C.book&&C.book.title);
+function isNewbie(){if(!USER||admin())return false;const j=(D[USER.uid]||{}).joined||(ME&&ME.joined);if(!j)return false;return j>=ymd(new Date(now.getTime()-7*864e5))}
+function startSteps(){const me=D[USER.uid]||{};return [
+ [!!(me.city&&(me.interests||[]).length),"Finish your profile","Add your city and interests so the ladies can find you.",'data-act="sub" data-sub="profile"',"👤"],
+ [tutSeen(),"Save the app to your phone","Watch the quick tutorial, then add the app to your home screen.",'data-act="sub" data-sub="tutorials"',"📲"],
+ [upcoming().some(e=>{const g=goingTo(e);return g&&g!=="no"}),"RSVP to an event","Pick a gathering in the Calendar and tap I'm going.",'data-act="tab" data-tab="calendar"',"🗓️"],
+ [CONNS.some(c=>c.from===USER.uid),"Say hi to one woman","Go to Members, pick someone and tap Say hi.",'data-act="tab" data-tab="members"',"👋🏽"]]}
+function tutSeen(){try{if(matchMedia('(display-mode: standalone)').matches||navigator.standalone)return true;return localStorage.getItem('wnd-tut-seen')==='1'}catch(e){return false}}
+function startCard(){const st=startSteps(),dn=st.filter(x=>x[0]).length;
+ if(dn===st.length)return '<div class="card startcard"><span class="kick">🎉 You\'re all done!</span><h3 style="margin:4px 0 6px">Welcome to the family 💕</h3><p style="margin:0 0 10px">You finished all '+st.length+' steps. Now have a look around: there are so many resources, events and new friends here for you. Where would you like to start?</p><div class="actions"><button class="btn primary sm" data-act="tab" data-tab="resources">Free resources</button><button class="btn ghost sm" data-act="tab" data-tab="calendar">Events</button><button class="btn ghost sm" data-act="sub" data-sub="faith">Faith Room</button><button class="btn ghost sm" data-act="tab" data-tab="more">See everything</button></div></div>';
+ return '<div class="card startcard"><span class="kick">🌸 Start here · '+dn+' of '+st.length+' done</span><h3 style="margin:4px 0 10px">Welcome! Four quick steps to settle in</h3>'+st.map((x,i)=>'<button class="startrow'+(x[0]?' done':'')+'" '+x[3]+'><span class="startnum">'+(x[0]?'✓':x[4])+'</span><span><b>'+(i+1)+'. '+esc(x[1])+'</b><br><span class="small muted">'+esc(x[2])+'</span></span>'+(x[0]?'':CHEV)+'</button>').join("")+'</div>'}
 /* ---------- long-quiet members ---------- */
 function quietDays(m){if(m.lastSeen)return daysAgo(m.lastSeen);const c=m.createdAt&&m.createdAt.seconds;return c?Math.floor((now.getTime()/1000-c)/86400):null}
 const QUIET={m3:90,m6:180};
@@ -1464,7 +1504,7 @@ function vUsage(){if(OPENS===null){OPENS=-1;S.opensToday().then(n=>{OPENS=n;rend
  return backBtn()+sectHead("Free usage")+'<div class="card" style="padding:22px"><h3>Today</h3><p style="font-size:34px;font-family:\'Bodoni Moda\',serif;margin:8px 0 2px;color:var(--berry)">'+(OPENS<0?"…":OPENS)+'</p><p class="muted small" style="margin:0 0 14px">app opens so far today</p><div class="meter"><i style="width:'+pct+'%"></i></div><p class="small">About '+pct+'% of today\'s free allowance used. The free plan resets every day. If it\'s ever reached, the app pauses until the next day, and you\'re never charged.</p></div><p class="muted small" style="margin-top:14px">For exact numbers, open your Firebase console, then Firestore, then the Usage tab.</p>'}
 
 /* ---------- shell ---------- */
-const TABS=[["home","Home"],["calendar","Calendar"],["members","Members"],["resources","Resources"],["book","Book club"],["trips","Trips"]];
+const TABS=[["home","Home"],["calendar","Calendar"],["members","Members"],["resources","Resources"],["more","More"]];
 function vWaStep(){const n=(ME&&ME.name)||"";let tapped=false;try{tapped=sessionStorage.getItem("wnd-wa-tap")==="1"}catch(e){}
  return '<div class="gate"><div class="wrap">'+logoImg("gatelogo")+'<span class="kick">One last step</span><h2>Join our WhatsApp community'+(n?', '+esc(n.split(" ")[0]):'')+' 💕</h2><p class="muted">That\'s where we share quick updates, reminders and good vibes. Tap below to request to join, then come back here.</p><a class="btn primary wabtn" target="_blank" rel="noopener" href="'+esc(safeUrl(PUB.waLink))+'" data-act="wa-tap">Join the WhatsApp community</a><label class="check" style="justify-content:center;margin-top:18px"><input type="checkbox" id="wa-done"'+(tapped?'':' disabled')+'><span>I\'ve requested to join the WhatsApp community</span></label><button class="btn ghost" data-act="wa-continue"'+(tapped?'':' disabled')+'>Continue</button>'+demoNote()+'</div></div>'}
 const heartN=()=>incoming().length+myWishCount();
@@ -1524,9 +1564,13 @@ function upsertArr(key,rec,id){const a=C[key].slice();const i=a.findIndex(x=>x.i
 function removeArr(key,id,msg){if(confirm("Delete this?"))saveC({[key]:C[key].filter(x=>x.id!==id)},msg)}
 
 /* --- account --- */
-function loginSheet(){sheet("Log in",'<button class="btn gbtn" data-act="google-login"><svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.6 5.4 2.7 13.2l7.9 6.2C12.5 13.6 17.8 9.5 24 9.5z"/><path fill="#4285F4" d="M46.5 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.7c-.6 3-2.3 5.5-4.8 7.2l7.7 6c4.5-4.2 6.9-10.3 6.9-17.7z"/><path fill="#FBBC05" d="M10.6 28.6c-.5-1.4-.8-3-.8-4.6s.3-3.2.8-4.6l-7.9-6.2C1 16.6 0 20.2 0 24s1 7.4 2.7 10.8l7.9-6.2z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.7-6c-2.1 1.4-4.9 2.3-8.2 2.3-6.2 0-11.5-4.1-13.4-9.9l-7.9 6.2C6.6 42.6 14.6 48 24 48z"/></svg>Continue with Google</button><p class="small muted" style="margin:8px 0 0;text-align:center">Use the Gmail you joined with. No password or email link needed.</p><div class="ordiv">or log in with your email</div>'+fld("Email","l-email","","email","",' autocomplete="email"')+fld("Password","l-pw","","password","",' autocomplete="current-password"')+'<p class="small" style="margin-top:-4px"><button class="link" data-act="forgot">Forgot your password?</button></p><p class="small muted" style="margin:-2px 0 0">Still can\'t get in? Message Jeneil on WhatsApp and she\'ll send you a reset link. 💕</p>','<span></span><button class="btn primary" data-act="do-login">Log in</button>')}
-function forgotSheet(){sheet("Reset your password",'<p class="muted" style="margin-top:0">Enter your email and we\'ll send you a link to choose a new password. If it isn\'t in your inbox within a few minutes, check your <b>spam</b> or <b>Promotions</b> folder. If you use Gmail, tapping <b>Continue with Google</b> on the Log in screen is quicker.</p><p class="small muted">Still nothing after 10 minutes? Message Jeneil on WhatsApp and she\'ll send you a fresh link.</p>'+fld("Email","f-email",val("l-email"),"email"),'<span></span><button class="btn primary" data-act="send-reset">Send reset link</button>')}
-function joinSheet(){sheet("Join Woman Next Door",'<div id="js1"><p class="kick">Step 1 of 2 · Your account</p>'+fld("Your name","j-name","")+fld("Email","j-email","","email","",' autocomplete="email"')+'<div class="two">'+fld("Password","j-pw","","password","At least 8 characters",' autocomplete="new-password"')+fld("Confirm password","j-pw2","","password","",' autocomplete="new-password"')+'</div>'+
+function loginSheet(){sheet("Log in",'<button class="btn gbtn" data-act="google-login"><svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.6 5.4 2.7 13.2l7.9 6.2C12.5 13.6 17.8 9.5 24 9.5z"/><path fill="#4285F4" d="M46.5 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.7c-.6 3-2.3 5.5-4.8 7.2l7.7 6c4.5-4.2 6.9-10.3 6.9-17.7z"/><path fill="#FBBC05" d="M10.6 28.6c-.5-1.4-.8-3-.8-4.6s.3-3.2.8-4.6l-7.9-6.2C1 16.6 0 20.2 0 24s1 7.4 2.7 10.8l7.9-6.2z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.7-6c-2.1 1.4-4.9 2.3-8.2 2.3-6.2 0-11.5-4.1-13.4-9.9l-7.9 6.2C6.6 42.6 14.6 48 24 48z"/></svg>Continue with Google</button><p class="small muted" style="margin:8px 0 0;text-align:center">Use the Gmail you joined with. No password or email link needed.</p><div class="ordiv">or log in with your email</div>'+fld("Email","l-email","","email","",' autocomplete="email"')+fld("Password","l-pw","","password","",' autocomplete="current-password"')+'<p class="small" style="margin-top:-4px"><button class="link" data-act="forgot">Forgot your password?</button></p>','<span></span><button class="btn primary" data-act="do-login">Log in</button>')}
+const WA_HELP='https://wa.me/18768124559?text=Hi%20Jeneil!%20I%20need%20help%20resetting%20my%20Woman%20Next%20Door%20password.';
+const waHelp=()=>'<div class="card" style="padding:14px;margin:12px 0 0;background:#F1FBF7;border:1.5px solid #9FDCC4"><p style="margin:0 0 8px"><b>Didn\'t get the email?</b> Message Jeneil on WhatsApp and she\'ll help you reset your password. 💕</p><a class="btn primary sm" href="'+WA_HELP+'" target="_blank" rel="noopener">💬 Message Jeneil on WhatsApp</a></div>';
+function forgotSheet(){sheet("Reset your password",'<p class="muted" style="margin-top:0">Enter your email and we\'ll send you a link to choose a new password. If it isn\'t in your inbox within a few minutes, check your <b>spam</b> or <b>Promotions</b> folder. If you use Gmail, tapping <b>Continue with Google</b> on the Log in screen is quicker.</p>'+fld("Email","f-email",val("l-email"),"email")+waHelp(),'<span></span><button class="btn primary" data-act="send-reset">Send reset link</button>')}
+const GLOGO='<svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.6 5.4 2.7 13.2l7.9 6.2C12.5 13.6 17.8 9.5 24 9.5z"/><path fill="#4285F4" d="M46.5 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.7c-.6 3-2.3 5.5-4.8 7.2l7.7 6c4.5-4.2 6.9-10.3 6.9-17.7z"/><path fill="#FBBC05" d="M10.6 28.6c-.5-1.4-.8-3-.8-4.6s.3-3.2.8-4.6l-7.9-6.2C1 16.6 0 20.2 0 24s1 7.4 2.7 10.8l7.9-6.2z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.7-6c-2.1 1.4-4.9 2.3-8.2 2.3-6.2 0-11.5-4.1-13.4-9.9l-7.9 6.2C6.6 42.6 14.6 48 24 48z"/></svg>';
+let JOIN_G=null;
+function joinSheet(){JOIN_G=null;sheet("Join Woman Next Door",'<div id="js1"><p class="kick">Step 1 of 2 · Your account</p><div id="j-gbox"><button class="btn gbtn" data-act="join-google">'+GLOGO+'Sign up with Google</button><p class="small muted" style="margin:8px 0 0;text-align:center">Use your Gmail and skip the password. You\'ll log in with Google every time.</p><div class="ordiv">or sign up with your email</div></div><p id="j-gnote" class="small" hidden></p>'+fld("Your name","j-name","")+'<div id="j-emailpw">'+fld("Email","j-email","","email","",' autocomplete="email"')+'<div class="two">'+fld("Password","j-pw","","password","At least 8 characters",' autocomplete="new-password"')+fld("Confirm password","j-pw2","","password","",' autocomplete="new-password"')+'</div></div>'+
  fld("WhatsApp number","j-phone","","tel","+1 876 555 1234")+'<p class="small muted" style="margin-top:-8px">So we can add you to our WhatsApp community. It\'s never shown to other members.</p><div class="two">'+fld("City","j-city","","text","Kingston")+fld("Country","j-country","","text","Jamaica",' list="countries"')+'</div>'+CL+
  '<button class="btn primary" style="width:100%" data-act="join-next">Next</button></div>'+
  '<div id="js2" hidden><p class="kick">Step 2 of 2 · About you</p>'+fld("What do you do?","j-work","","text","Nurse, business owner, student…")+bdayField("","j")+chipPick([])+chipGroup("What are you hoping to get from Woman Next Door? (choose one or more)","hopes",HOPES,[],HOPES.length)+chipGroup("How did you hear about us? (optional)","heard",HEARD,[],1)+
@@ -1639,8 +1683,10 @@ document.addEventListener("click",async ev=>{const el=ev.target.closest("[data-a
  switch(act){
  /* navigation */
  case "tab":view=el.getAttribute("data-tab");sub=null;closeSheet();render();scrollTo(0,0);break;
- case "sub":{const s=el.getAttribute("data-sub");if(s==="trips"||s==="resources"){view=s;sub=null}else{view="more";sub=s}closeSheet();render();scrollTo(0,0);break}
- case "close":closeSheet();break;
+ case "sub":{const s=el.getAttribute("data-sub");if(s==="trips"||s==="resources"||s==="book"){view=s;sub=null}else{view="more";sub=s}closeSheet();render();scrollTo(0,0);break}
+ case "close":if(JOIN_G){JOIN_G=null;S.googleJoinCancel&&S.googleJoinCancel()}closeSheet();break;
+ case "join-google":{busy(el,true);try{const r=await S.googleJoinStart();if(r&&r.existing){closeSheet();toast("You're already a member. Welcome back! 💕");break}
+  JOIN_G=r;const nm=$('#j-name');if(nm&&!nm.value)nm.value=r.name||"";$('#j-gbox').hidden=true;$('#j-emailpw').hidden=true;const g=$('#j-gnote');g.hidden=false;g.innerHTML='✅ Signed in with Google as <b>'+esc(r.email)+'</b>. Now fill in the rest below.'}catch(err){toast(errMsg(err))}finally{busy(el,false)}break}
  case "close-splash":{const s=$('#splash');if(s)s.remove();break}
  case "splash":splash(true);break;
  case "asmember":asMember=!asMember;render();toast(asMember?"Member view":"Admin view");break;
@@ -1663,15 +1709,15 @@ document.addEventListener("click",async ev=>{const el=ev.target.closest("[data-a
  case "forgot":forgotSheet();break;
  case "google-login":{busy(el,true);try{await S.googleIn();closeSheet();view="home";sub=null}catch(err){toast(errMsg(err))}finally{busy(el,false)}break}
  case "do-login":{const e=val("l-email"),p=$('#l-pw').value;if(!e||!p){toast("Enter your email and password");break}busy(el,true);try{await S.signIn(e,p);closeSheet();view="home";sub=null}catch(err){toast(errMsg(err))}finally{busy(el,false)}break}
- case "send-reset":{const e=val("f-email");if(!e){toast("Enter your email");break}busy(el,true);try{await S.resetPw(e);closeSheet();toast("Reset link sent 💌 Check your inbox, spam and Promotions folders")}catch(err){toast(errMsg(err))}finally{busy(el,false)}break}
- case "join-next":{const n=val("j-name"),e=val("j-email"),p=$('#j-pw').value;if(!n||!e){toast("Add your name and email");break}
-  const perr=pwCheck(p,$('#j-pw2').value);if(perr){toast(perr);break}if(digits(val("j-phone")).length<7){toast("Add your WhatsApp number");break}if(!val("j-city")||!val("j-country")){toast("Add your city and country");break}
+ case "send-reset":{const e=val("f-email");if(!e){toast("Enter your email");break}busy(el,true);try{await S.resetPw(e);closeSheet();sheet("Check your email 💌",'<p style="margin-top:0">We sent a reset link to <b>'+esc(e)+'</b>. Open it to choose a new password.</p><p class="muted">It can take a few minutes. Check your <b>inbox</b>, <b>spam</b> and <b>Promotions</b> folders.</p>'+waHelp(),'<span></span><button class="btn ghost" data-act="close">Done</button>')}catch(err){toast(errMsg(err))}finally{busy(el,false)}break}
+ case "join-next":{const n=val("j-name"),e=JOIN_G?JOIN_G.email:val("j-email"),p=JOIN_G?"":$('#j-pw').value;if(!n||!e){toast("Add your name and email");break}
+  if(!JOIN_G){const perr=pwCheck(p,$('#j-pw2').value);if(perr){toast(perr);break}}if(digits(val("j-phone")).length<7){toast("Add your WhatsApp number");break}if(!val("j-city")||!val("j-country")){toast("Add your city and country");break}
   $('#js1').hidden=true;$('#js2').hidden=false;$('#sheetbg .sheet').scrollTop=0;break}
  case "join-back":$('#js1').hidden=false;$('#js2').hidden=true;break;
- case "send-join":{const n=val("j-name"),e=val("j-email"),p=$('#j-pw').value;
+ case "send-join":{const n=val("j-name"),e=JOIN_G?JOIN_G.email:val("j-email"),p=JOIN_G?"":$('#j-pw').value;
   if(!val("j-work")){toast("Tell us what you do");break}if(!picked("hopes").length){toast("Pick at least one thing you're hoping for");break}if(!chk("j-agree")){toast("Please agree to the community guidelines");break}
   const a={name:n,phone:val("j-phone"),city:val("j-city"),country:val("j-country"),work:val("j-work"),interests:picked("pick"),hopes:picked("hopes"),heard:picked("heard")[0]||"",noMedia:chk("j-nomedia"),optIn:chk("j-optin"),platform:socPlat({social:val("j-soc"),platform:val("j-plat")}),social:cleanSoc(val("j-soc")),bday:readBday("j"),bio:"",bizName:val("j-bizn"),bizLink:val("j-bizl"),bizPlatform:val("j-bizp"),spotOff:!!($("#j-spot")&&!$("#j-spot").checked),joined:todayStr};busy(el,true);
-  try{await S.signUp(e,p,a);sheetPost({row:leadRow({email:e.toLowerCase(),phone:a.phone,status:(ME&&ME.status)||"pending",application:a})});closeSheet();view="home";sub=null}catch(err){toast(errMsg(err))}finally{busy(el,false)}break}
+  try{if(JOIN_G){await S.signUpGoogle(a);JOIN_G=null}else await S.signUp(e,p,a);sheetPost({row:leadRow({email:e.toLowerCase(),phone:a.phone,status:(ME&&ME.status)||"pending",application:a})});closeSheet();view="home";sub=null}catch(err){toast(errMsg(err))}finally{busy(el,false)}break}
  case "logout":asMember=false;view="home";sub=null;ADMIN_LIST=null;OPENS=null;NOTIFY=null;PRAYED={};ALLM=null;await run(S.signOut()).catch(()=>{});break;
  case "reset-demo":if(confirm("Reset all demo data?"))S.resetDemo();break;
  case "save-profile":{const e=profileVals("p",D[USER.uid]);if(!e.name){toast("Add your name");break}const prev=((D[USER.uid]||{}).interests)||[],fresh=customOf(e.interests).filter(i=>!prev.includes(i));busy(el,true);try{await S.saveDir(USER.uid,e);await S.saveMe({name:e.name}).catch(()=>{});for(const i of fresh){if(!admin())await S.submit("interest",{name:i},false).catch(()=>{});else await S.saveContent({customInterests:(C.customInterests||[]).concat([i])}).catch(()=>{})}toast("Profile saved 💕")}catch(err){toast(errMsg(err))}finally{busy(el,false)}break}
